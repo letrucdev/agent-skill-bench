@@ -4,23 +4,27 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { agentPrompt } from './agent-prompt.mjs';
 import { listAgents } from './agents.mjs';
-import { cancelRun, Case, catalog, cleanup, deleteFinishedRuns, deleteRun, DIMENSIONS, LANGS, listRuns, loadRun, ROOT, startRun, storage } from './engine.mjs';
+import { cancelRun, Case, catalog, cleanup, deleteFinishedRuns, deleteRun, listRuns, loadRun, ROOT, startRun, storage } from './engine.mjs';
+import { Condition, DEFAULT_LANG, DIMENSIONS, formatters, LANGS, RUN_DEFAULTS, RUN_LIMITS, SUITE_SIZE } from './shared.mjs';
 
+// Readers are agents, so reports are in English.
+const { pct, pts, num, usd, bytes } = formatters('en-US');
+const FAILED_TRIALS_SHOWN = 8;
 const text = (s) => ({ content: [{ type: 'text', text: s }] });
-const pct = (x) => (x == null ? '—' : `${(x * 100).toFixed(0)}%`);
-const f = (x, d = 1) => (x == null ? '—' : Number(x).toFixed(d));
+const deltaText = (delta) => `Δ pass@1 ${pts(delta.pass1)}${delta.ci95 ? ` (95% CI ${delta.ci95.map(pts).join(' … ')})` : ''}`;
 
 function report(id) {
   const r = loadRun(id);
   const s = r.status;
   const lines = [`run ${id}: skill ${r.skill.name}, suite ${r.suite.name} (${r.suite.cases.length} cases × ${r.opts.trials} trials × ${r.opts.targets.join(', ')}), ${s.phase} ${s.progress?.done}/${s.progress?.total}${s.error ? `\nerror: ${s.error.split('\n')[0]}` : ''}`, ...(s.warnings ?? []).map((w) => `warning: ${w}`)];
   for (const [target, m] of Object.entries(r.summary ?? {})) {
-    const side = (c) => `pass@1 ${pct(m[c].pass1)}, pass@k ${pct(m[c].passAtK)}, pass^k ${pct(m[c].passHatK)}, asserts ${pct(m[c].assertRate)}, judge ${m[c].judge ? DIMENSIONS.map((d) => `${d} ${f(m[c].judge[d])}`).join(' ') : '—'}, cost $${f(m[c].costUsd, 3)}, tokens ${f(m[c].inputTokens, 0)}/${f(m[c].outputTokens, 0)}, turns ${f(m[c].turns)}, errors ${m[c].errors}`;
+    const side = (c) => `pass@1 ${pct(m[c].pass1)}, pass@k ${pct(m[c].passAtK)}, pass^k ${pct(m[c].passHatK)}, asserts ${pct(m[c].assertRate)}, judge ${m[c].judge ? DIMENSIONS.map((d) => `${d} ${num(m[c].judge[d], 1)}`).join(' ') : '—'}, cost ${usd(m[c].costUsd)}, tokens ${num(m[c].inputTokens)}/${num(m[c].outputTokens)}, turns ${num(m[c].turns, 1)}, errors ${m[c].errors}`;
+    const withSide = m[Condition.With];
     lines.push(`target ${target}`,
-      `  with skill:    ${side('with')}, skill triggered ${m.with.triggerRate == null ? 'unknown (agent hides tool calls)' : pct(m.with.triggerRate)}`,
-      `  without skill: ${side('without')}`,
-      `  Δ pass@1 ${m.delta.pass1 == null ? '—' : `${(m.delta.pass1 * 100).toFixed(0)} pts`}${m.delta.ci95 ? ` (95% CI ${m.delta.ci95.map((x) => (x * 100).toFixed(0)).join('…')})` : ''}, judge win rate ${pct(m.pairwise.winRate)} (${m.pairwise.win}W/${m.pairwise.tie}T/${m.pairwise.loss}L)`);
-    for (const t of (r.trials ?? []).filter((x) => x.target === target && (x.error || x.pass === false)).slice(0, 8)) {
+      `  with skill:    ${side(Condition.With)}, skill triggered ${withSide.triggerRate == null ? 'unknown (agent hides tool calls)' : pct(withSide.triggerRate)}`,
+      `  without skill: ${side(Condition.Without)}`,
+      `  ${deltaText(m.delta)}, judge win rate ${pct(m.pairwise.winRate)} (${m.pairwise.win}W/${m.pairwise.tie}T/${m.pairwise.loss}L)`);
+    for (const t of (r.trials ?? []).filter((x) => x.target === target && (x.error || x.pass === false)).slice(0, FAILED_TRIALS_SHOWN)) {
       lines.push(`  ✗ ${t.caseId} ${t.condition}#${t.trial}: ${t.error ?? (t.asserts.filter((a) => !a.pass).map((a) => `${a.type} ${a.value}`).join('; ') || 'rubric not met')}`);
     }
   }
@@ -32,18 +36,19 @@ const server = new McpServer({ name: 'skill-bench', version: '1.0.0' });
 
 server.registerTool('skill_bench_start', {
   title: 'Benchmark a skill (with vs without)',
-  description: `A/B benchmark of one agent skill (a folder with SKILL.md). Each case runs \`trials\` times per target (agent CLI + model) in two fresh headless sessions, one with the skill installed where that agent discovers skills and one without. Agents: ${listAgents().map((a) => `${a.id}${a.available ? '' : ' (not installed)'}`).join(', ')}. Graded by deterministic assertions (contains / regex / command on the final reply or a file), a blind position-randomised LLM judge (scores ${DIMENSIONS.join(', ')}; pairwise win/tie/loss; case rubric pass), and efficiency (cost, tokens, turns, time, tool calls). Reports pass@1, pass@k, pass^k, Δpass@1 with bootstrap 95% CI, judge win rate and skill trigger rate. To benchmark a skill the user names, write 5-20 realistic cases that need the skill, each with checkable asserts or a rubric, and include cases where the skill should not change the outcome. Runs in the background and spends real API money (up to cases × trials × targets × 2 × budget_usd, plus the judge); poll skill_bench_status.`,
+  description: `A/B benchmark of one agent skill (a folder with SKILL.md). Each case runs \`trials\` times per target (agent CLI + model) in two fresh headless sessions, one with the skill installed where that agent discovers skills and one without. Agents: ${listAgents().map((a) => `${a.id}${a.available ? '' : ' (not installed)'}`).join(', ')}. Graded by deterministic assertions (contains / regex / command on the final reply or a file), a blind position-randomised LLM judge (scores ${DIMENSIONS.join(', ')}; pairwise win/tie/loss; case rubric pass), and efficiency (cost, tokens, turns, time, tool calls). Reports pass@1, pass@k, pass^k, Δpass@1 with bootstrap 95% CI, judge win rate and skill trigger rate. To benchmark a skill the user names, write ${SUITE_SIZE.min}-${SUITE_SIZE.max} realistic cases that need the skill, each with checkable asserts or a rubric, and include cases where the skill should not change the outcome. Runs in the background and spends real API money (up to cases × trials × targets × 2 × budget_usd, plus the judge); poll skill_bench_status.`,
   inputSchema: {
     skill: z.string().describe('Absolute path of the skill folder (contains SKILL.md).'),
     suite: z.string().optional().describe('Absolute path of a suite JSON file ({name, cases:[{id, prompt, files?, assert?, rubric?}], tools?}). Give this or cases.'),
     cases: z.array(Case).optional().describe('Inline cases, instead of a suite file.'),
     targets: z.array(z.string()).optional().describe('Agents to compare as "agent" or "agent:model", e.g. ["claude:claude-sonnet-5-5", "claude:claude-opus-5-5", "codex"]; default ["claude"].'),
     custom_command: z.string().optional().describe('Shell command for the "custom" agent; the prompt is in $BENCH_PROMPT and the model in $BENCH_MODEL, stdout is the final reply. Example: my-agent run --yes "$BENCH_PROMPT"'),
-    trials: z.number().int().min(1).max(10).optional().describe('Trials per case and condition (default 3; pass^k needs ≥ 2).'),
-    budget_usd: z.number().positive().optional().describe('Spending cap per agent session (default 2).'),
+    // Ranges and defaults are checked by the engine (RunOptions); the descriptions only state them.
+    trials: z.number().optional().describe(`Trials per case and condition, ${RUN_LIMITS.trials.min}-${RUN_LIMITS.trials.max} (default ${RUN_DEFAULTS.trials}; pass^k needs ≥ 2).`),
+    budget_usd: z.number().optional().describe(`Spending cap in USD per agent session, ${RUN_LIMITS.budgetUsd.min}-${RUN_LIMITS.budgetUsd.max} (default ${RUN_DEFAULTS.budgetUsd}).`),
     judge: z.boolean().optional().describe('Run the blind LLM judge (default true).'),
     judge_model: z.string().optional(),
-    parallel: z.number().int().min(1).max(8).optional().describe('Sessions at the same time (default 4).'),
+    parallel: z.number().optional().describe(`Sessions at the same time, ${RUN_LIMITS.parallel.min}-${RUN_LIMITS.parallel.max} (default ${RUN_DEFAULTS.parallel}).`),
     lang: z.enum(Object.keys(LANGS)).optional().describe('Language of the judge rationales and of the dashboard; use the user\'s language.'),
     open_dashboard: z.boolean().optional().describe('Open the results dashboard in the user\'s browser when the run finishes (default true).'),
   },
@@ -51,7 +56,7 @@ server.registerTool('skill_bench_start', {
   try {
     const { id, total, warnings } = startRun({ skill: a.skill, suite: a.suite, cases: a.cases, targets: a.targets, customCommand: a.custom_command, trials: a.trials, budgetUsd: a.budget_usd, judge: a.judge, judgeModel: a.judge_model, parallel: a.parallel, lang: a.lang, openDashboard: a.open_dashboard });
     return text(`Started run ${id} (${total} agent sessions). Poll skill_bench_status with run_id "${id}"; the dashboard opens when it finishes.${warnings.map((w) => `\nwarning: ${w}`).join('')}`);
-  } catch (e) { return text(`Not started: ${e.message}`); }
+  } catch (e) { return text(`Not started: ${e instanceof z.ZodError ? z.prettifyError(e) : e.message}`); }
 });
 
 server.registerTool('skill_bench_status', {
@@ -69,7 +74,7 @@ server.registerTool('skill_bench_list', {
   inputSchema: {},
 }, async () => text(listRuns().map((id) => {
   const r = loadRun(id);
-  const d = Object.entries(r.summary ?? {}).map(([t, s]) => `${t} Δpass@1 ${s.delta.pass1 == null ? '—' : (s.delta.pass1 * 100).toFixed(0) + ' pts'}`).join(', ');
+  const d = Object.entries(r.summary ?? {}).map(([t, s]) => `${t} ${deltaText(s.delta)}`).join(', ');
   return `${id}  ${r.skill.name} / ${r.suite.name}  ${r.status.phase}  ${d}`;
 }).join('\n') || 'No runs yet.'));
 
@@ -79,8 +84,7 @@ server.registerTool('skill_bench_catalog', {
   inputSchema: {},
 }, async () => text(JSON.stringify(catalog(), null, 2)));
 
-const mb = (b) => `${(b / 1048576).toFixed(1)} MB`;
-const usage = () => { const s = storage(); return `${s.runs} runs, results ${mb(s.runsBytes)} in ${ROOT}/runs, temp workspaces ${mb(s.tempBytes)} in ${s.tempDir}`; };
+const usage = () => { const s = storage(); return `${s.runs} runs, results ${bytes(s.runsBytes)} in ${ROOT}/runs, temp workspaces ${bytes(s.tempBytes)} in ${s.tempDir}`; };
 const known = (id) => (loadRun(id) ? null : text(`Unknown run ${id}. Known: ${listRuns().join(', ') || 'none'}.`));
 
 server.registerTool('skill_bench_cancel', {
@@ -113,13 +117,13 @@ server.registerTool('skill_bench_cleanup', {
 }, async ({ dry_run }) => {
   if (dry_run) return text(`Disk usage: ${usage()}.`);
   const r = cleanup();
-  return text(`Removed ${r.removed} temp workspace folders, freed ${mb(r.freedBytes)}. Now: ${usage()}.`);
+  return text(`Removed ${r.removed} temp workspace folders, freed ${bytes(r.freedBytes)}. Now: ${usage()}.`);
 });
 
 server.registerPrompt('skill-bench-assistant', {
   title: 'Skill Bench assistant',
   description: 'Guides the user through choosing a skill, agents and language, writes the test cases, runs the benchmark and reports.',
   argsSchema: { lang: z.enum(Object.keys(LANGS)).optional().describe('Language to talk in') },
-}, ({ lang }) => ({ messages: [{ role: 'user', content: { type: 'text', text: agentPrompt(lang ?? 'en', ROOT) } }] }));
+}, ({ lang }) => ({ messages: [{ role: 'user', content: { type: 'text', text: agentPrompt(lang ?? DEFAULT_LANG, ROOT) } }] }));
 
 await server.connect(new StdioServerTransport());

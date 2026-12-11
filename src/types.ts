@@ -1,6 +1,8 @@
 // Shapes of bench/engine.mjs output (run.json + status.json + results.json).
-export type Condition = 'with' | 'without'
-export const DIMENSIONS = ['correctness', 'completeness', 'instruction_following', 'quality', 'safety'] as const
+import type { Condition as ConditionEnum, DIMENSIONS, Outcome as OutcomeEnum } from '../bench/shared.mjs'
+
+export type Condition = (typeof ConditionEnum)[keyof typeof ConditionEnum]
+export type Outcome = (typeof OutcomeEnum)[keyof typeof OutcomeEnum]
 export type Dimension = (typeof DIMENSIONS)[number]
 
 export interface Assert { type: string; value: string; file?: string; not?: boolean; pass: boolean; detail: string }
@@ -8,7 +10,7 @@ export interface Trial {
   target: string; caseId: string; trial: number; condition: Condition; pass: boolean | null; error: string | null
   output: string; skillTriggered: boolean | null; asserts: Assert[]; workdir?: string
   metrics: { costUsd: number | null; inputTokens: number | null; outputTokens: number | null; turns: number | null; durationMs: number | null; toolCalls: number | null }
-  judge?: { scores?: Record<Dimension, number>; meetsRubric?: boolean; rationale?: string; outcome?: 'win' | 'loss' | 'tie'; error?: string }
+  judge?: { scores?: Record<Dimension, number>; meetsRubric?: boolean; rationale?: string; outcome?: Outcome; error?: string }
 }
 export interface Side {
   trials: number; errors: number; pass1: number | null; passAtK: number | null; passHatK: number | null; assertRate: number | null
@@ -16,13 +18,13 @@ export interface Side {
   costUsd: number | null; inputTokens: number | null; outputTokens: number | null; turns: number | null; durationMs: number | null; toolCalls: number | null
   perCase: { id: string; n: number; c: number }[]
 }
-export interface ModelSummary {
-  with: Side; without: Side
+export type ModelSummary = Record<Condition, Side> & {
   delta: { pass1: number | null; ci95: [number, number] | null; cases: number }
   pairwise: { win: number; tie: number; loss: number; winRate: number | null }
 }
 export interface Catalog {
-  agents: { id: string; label: string; bin: string; available: boolean; nativeSkills: boolean }[]
+  root: string
+  agents: { id: string; label: string; bin: string | null; available: boolean; nativeSkills: boolean }[]
   skills: { name: string; path: string }[]
   suites: { name: string; path: string; cases: number }[]
 }

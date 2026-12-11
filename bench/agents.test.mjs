@@ -51,3 +51,29 @@ test('targets', () => {
   assert.equal(parseTarget('codex').model, null);
   assert.throws(() => parseTarget('nope'));
 });
+
+const claudeStream = jsonl(
+  { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'x' } }, { type: 'text', text: 'ok' }] } },
+  { type: 'result', subtype: 'success', is_error: false, result: 'Done.', total_cost_usd: 0.04, num_turns: 3,
+    usage: { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5, output_tokens: 7 } },
+);
+
+test('claude stream-json: reply, cost, turns, tokens with cache, tool calls', () => {
+  const p = AGENTS.claude.parse(claudeStream);
+  assert.deepEqual([p.output, p.costUsd, p.turns, p.inputTokens, p.outputTokens, p.error], ['Done.', 0.04, 3, 115, 7, null]);
+  assert.deepEqual(p.uses, [{ name: 'Skill', input: { skill: 'x' } }]);
+  assert.equal(AGENTS.claude.parse(jsonl({ type: 'result', is_error: true, subtype: 'error_max_budget_usd' })).error, 'error_max_budget_usd');
+});
+
+test('qwen reads the same stream as claude', () => {
+  assert.deepEqual(AGENTS.qwen.parse(claudeStream), AGENTS.claude.parse(claudeStream));
+});
+
+test('copilot and custom read the plain reply and report no tool calls', () => {
+  for (const id of ['copilot', 'custom']) assert.deepEqual(AGENTS[id].parse('  Answer.\n'), { output: 'Answer.', uses: null });
+});
+
+test('custom runs its command line in the shell with the prompt in an environment variable', () => {
+  const c = AGENTS.custom.command({ prompt: 'p "q"', model: 'm', customCommand: 'my-agent "$BENCH_PROMPT"' });
+  assert.deepEqual(c, { cmd: 'my-agent "$BENCH_PROMPT"', args: [], shell: true, env: { BENCH_PROMPT: 'p "q"', BENCH_MODEL: 'm' } });
+});

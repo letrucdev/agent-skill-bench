@@ -3,14 +3,18 @@ import { agentPrompt } from '../bench/agent-prompt.mjs'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { LANGS, useI18n, type Lang } from '@/i18n'
+import { useI18n } from '@/i18n/context'
+import { LANG_NAMES, type Lang } from '@/i18n/strings'
+import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import type { Catalog } from '@/types'
+
+const COPIED_MS = 1500
 
 function CopyBlock({ text, className }: { text: string; className?: string }) {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
-  const copy = async () => { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500) }
+  const copy = async () => { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), COPIED_MS) }
   return (
     <div className="relative">
       <pre className={cn('overflow-auto rounded-lg border bg-muted/30 p-4 pr-24 font-mono text-xs leading-relaxed whitespace-pre-wrap', className)}>{text}</pre>
@@ -22,18 +26,21 @@ function CopyBlock({ text, className }: { text: string; className?: string }) {
 export function AgentGuide() {
   const { t, lang } = useI18n()
   const [root, setRoot] = useState('<path-to>/agent-skill-bench')
-  const [promptLang, setPromptLang] = useState<Lang>(lang)
-  useEffect(() => { fetch('/api/catalog').then((r) => r.json()).then((c: Catalog & { root: string }) => setRoot(c.root), () => {}) }, [])
-  useEffect(() => setPromptLang(lang), [lang])
+  // Follows the UI language until the user picks another one here.
+  const [pickedLang, setPromptLang] = useState<Lang | null>(null)
+  const promptLang = pickedLang ?? lang
+  useEffect(() => { api<Catalog>('GET', '/api/catalog').then((c) => setRoot(c.root), () => {}) }, [])
 
-  const server = `node ${root}/bench/mcp.mjs`
-  const json = JSON.stringify({ mcpServers: { 'skill-bench': { command: 'node', args: [`${root}/bench/mcp.mjs`] } } }, null, 2)
-  const setups: [string, string, string][] = [
-    ['claude', 'Claude Code', `claude mcp add skill-bench -- ${server}`],
-    ['codex', 'Codex (~/.codex/config.toml)', `[mcp_servers.skill-bench]\ncommand = "node"\nargs = ["${root}/bench/mcp.mjs"]`],
-    ['gemini', 'Gemini CLI (~/.gemini/settings.json)', json],
-    ['cursor', 'Cursor (.cursor/mcp.json)', json],
-    ['other', 'Other (mcpServers JSON)', json],
+  const script = `${root}/bench/mcp.mjs`
+  const json = JSON.stringify({ mcpServers: { 'skill-bench': { command: 'node', args: [script] } } }, null, 2)
+  // TOML literal string ('…'): Windows backslashes stay as they are.
+  const toml = `[mcp_servers.skill-bench]\ncommand = "node"\nargs = ['${script}']`
+  const setups: { id: string; name: string; file: string | null; code: string }[] = [
+    { id: 'claude', name: 'Claude Code', file: null, code: `claude mcp add skill-bench -- node "${script}"` },
+    { id: 'codex', name: 'Codex', file: '~/.codex/config.toml', code: toml },
+    { id: 'gemini', name: 'Gemini CLI', file: '~/.gemini/settings.json', code: json },
+    { id: 'cursor', name: 'Cursor', file: '.cursor/mcp.json', code: json },
+    { id: 'other', name: t('setup_other'), file: t('setup_other_file'), code: json },
   ]
 
   return (
@@ -47,9 +54,9 @@ export function AgentGuide() {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <CardTitle>{t('prompt_title')}</CardTitle>
           <div role="group" aria-label={t('prompt_lang')} className="flex rounded-lg border p-0.5">
-            {(Object.keys(LANGS) as Lang[]).map((l) => (
+            {(Object.keys(LANG_NAMES) as Lang[]).map((l) => (
               <button key={l} type="button" aria-pressed={promptLang === l} onClick={() => setPromptLang(l)}
-                className={cn('rounded-md px-2.5 py-0.5 text-xs', promptLang === l ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')}>{LANGS[l]}</button>
+                className={cn('rounded-md px-2.5 py-0.5 text-xs', promptLang === l ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')}>{LANG_NAMES[l]}</button>
             ))}
           </div>
         </CardHeader>
@@ -59,10 +66,10 @@ export function AgentGuide() {
         <CardHeader><CardTitle>{t('mcp_title')}</CardTitle><CardDescription>{t('mcp_desc')}</CardDescription></CardHeader>
         <CardContent>
           <Tabs defaultValue="claude">
-            <TabsList className="flex-wrap">{setups.map(([id, label]) => <TabsTrigger key={id} value={id}>{label.split(' (')[0]}</TabsTrigger>)}</TabsList>
-            {setups.map(([id, label, code]) => (
+            <TabsList className="flex-wrap">{setups.map(({ id, name }) => <TabsTrigger key={id} value={id}>{name}</TabsTrigger>)}</TabsList>
+            {setups.map(({ id, name, file, code }) => (
               <TabsContent key={id} value={id} className="mt-3 space-y-2">
-                <p className="text-xs text-muted-foreground">{label}</p>
+                <p className="text-xs text-muted-foreground">{file ? `${name} (${file})` : name}</p>
                 <CopyBlock text={code} />
               </TabsContent>
             ))}
