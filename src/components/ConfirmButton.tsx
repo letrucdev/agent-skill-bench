@@ -4,15 +4,8 @@ import {
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { useI18n } from '@/i18n'
-
-/** Sends a mutating request to the dashboard API and throws its error message. */
-export async function mutate(method: 'POST' | 'DELETE', url: string) {
-  const res = await fetch(url, { method })
-  const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body.error ?? `${res.status} ${res.statusText}`)
-  return body
-}
+import { useI18n } from '@/i18n/context'
+import { errorText } from '@/lib/api'
 
 type Props = {
   label: React.ReactNode; title: string; description: string; confirm: string
@@ -28,7 +21,7 @@ export function ConfirmButton({ label, title, description, confirm, onConfirm, d
   const [error, setError] = useState<string | null>(null)
   const run = async () => {
     setBusy(true); setError(null)
-    try { await onConfirm(); setOpen(false) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+    try { await onConfirm(); setOpen(false) } catch (e) { setError(errorText(e, t)) } finally { setBusy(false) }
   }
   return (
     <AlertDialog open={open} onOpenChange={(o) => { setOpen(o); setError(null) }}>

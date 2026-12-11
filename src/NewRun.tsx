@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { CONDITIONS, RUN_DEFAULTS, RUN_LIMITS } from '../bench/shared.mjs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -8,64 +9,64 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { LANGS, useI18n, type Lang } from '@/i18n'
+import { useI18n } from '@/i18n/context'
+import { LANG_NAMES, type Lang } from '@/i18n/strings'
+import { api, errorText } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import type { Catalog } from '@/types'
 
-const JUDGE_BUDGET = 1 // engine default judgeBudgetUsd
+const ESTIMATE_DIGITS = 2
+const BUDGET_STEP = 0.1
+const SuiteMode = { File: 'file', Json: 'json' } as const
 
 export function NewRun() {
-  const { t, lang } = useI18n()
+  const { t, lang, fmt } = useI18n()
   const [cat, setCat] = useState<Catalog | null>(null)
   const [skill, setSkill] = useState('')
-  const [suiteMode, setSuiteMode] = useState('file')
+  const [suiteMode, setSuiteMode] = useState<string>(SuiteMode.File)
   const [suite, setSuite] = useState('')
   const [suiteJson, setSuiteJson] = useState('')
   const [picked, setPicked] = useState<Record<string, string>>({ claude: '' }) // agent id -> model ('' = default)
   const [customCommand, setCustomCommand] = useState('')
-  const [trials, setTrials] = useState(2)
-  const [budgetUsd, setBudgetUsd] = useState(1)
-  const [parallel, setParallel] = useState(4)
+  const [trials, setTrials] = useState<number>(RUN_DEFAULTS.trials)
+  const [budgetUsd, setBudgetUsd] = useState<number>(RUN_DEFAULTS.budgetUsd)
+  const [parallel, setParallel] = useState<number>(RUN_DEFAULTS.parallel)
   const [judge, setJudge] = useState(true)
   const [reportLang, setReportLang] = useState<Lang>(lang)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    fetch('/api/catalog').then((r) => r.json()).then((c: Catalog) => {
+    api<Catalog>('GET', '/api/catalog').then((c) => {
       setCat(c)
       setSkill((s) => s || (c.skills[0]?.path ?? ''))
       setSuite((s) => s || (c.suites[0]?.path ?? ''))
-    }, (e) => setError(String(e)))
-  }, [])
+    }, (e) => setError(errorText(e, t)))
+  }, [t])
 
   // Pasted JSON may be a whole suite or just its cases array.
   const parsed = useMemo(() => {
-    if (suiteMode !== 'json' || !suiteJson.trim()) return null
+    if (suiteMode !== SuiteMode.Json || !suiteJson.trim()) return null
     try { const j = JSON.parse(suiteJson); return Array.isArray(j) ? { cases: j } : j } catch (e) { return { error: String(e) } }
   }, [suiteMode, suiteJson])
-  const cases = suiteMode === 'json' ? (Array.isArray(parsed?.cases) ? parsed.cases.length : null) : (cat?.suites.find((s) => s.path === suite)?.cases ?? null)
+  const cases = suiteMode === SuiteMode.Json ? (Array.isArray(parsed?.cases) ? parsed.cases.length : null) : (cat?.suites.find((s) => s.path === suite)?.cases ?? null)
   const targets = Object.entries(picked).map(([a, m]) => (m.trim() ? `${a}:${m.trim()}` : a))
-  const sessions = cases == null ? null : cases * trials * targets.length * 2
-  const maxCost = sessions == null ? null : sessions * budgetUsd + (judge ? (sessions / 2) * JUDGE_BUDGET : 0)
+  const sessions = cases == null ? null : cases * trials * targets.length * CONDITIONS.length
+  // One judge session per with/without pair.
+  const maxCost = sessions == null ? null : sessions * budgetUsd + (judge ? (sessions / CONDITIONS.length) * RUN_DEFAULTS.judgeBudgetUsd : 0)
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     setBusy(true); setError(null)
     try {
       if (parsed?.error) throw new Error(t('json_invalid', { e: parsed.error }))
-      const res = await fetch('/api/runs', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          skill, targets, trials, budgetUsd, parallel, judge, lang: reportLang,
-          customCommand: picked.custom != null ? customCommand : undefined,
-          ...(suiteMode === 'json' ? { cases: parsed?.cases } : { suite }),
-        }),
+      const body = await api<{ id: string }>('POST', '/api/runs', {
+        skill, targets, trials, budgetUsd, parallel, judge, lang: reportLang,
+        customCommand: picked.custom != null ? customCommand : undefined,
+        ...(suiteMode === SuiteMode.Json ? { cases: parsed?.cases } : { suite }),
       })
-      const body = await res.json()
-      if (!res.ok) throw new Error(body.error)
       location.hash = `#/runs/${encodeURIComponent(body.id)}`
-    } catch (err) { setError(String(err instanceof Error ? err.message : err)) } finally { setBusy(false) }
+    } catch (err) { setError(errorText(err, t)) } finally { setBusy(false) }
   }
 
   const toggle = (id: string, on: boolean) => setPicked((p) => { const n = { ...p }; if (on) n[id] = ''; else delete n[id]; return n })
@@ -87,15 +88,15 @@ export function NewRun() {
             <datalist id="skills">{cat?.skills.map((s) => <option key={s.path} value={s.path}>{s.name}</option>)}</datalist>
           </div>
           <Tabs value={suiteMode} onValueChange={(v) => setSuiteMode(String(v))}>
-            <TabsList><TabsTrigger value="file">{t('tab_file')}</TabsTrigger><TabsTrigger value="json">{t('tab_json')}</TabsTrigger></TabsList>
-            <TabsContent value="file" className="mt-3 space-y-2">
+            <TabsList><TabsTrigger value={SuiteMode.File}>{t('tab_file')}</TabsTrigger><TabsTrigger value={SuiteMode.Json}>{t('tab_json')}</TabsTrigger></TabsList>
+            <TabsContent value={SuiteMode.File} className="mt-3 space-y-2">
               <Label htmlFor="suite">{t('suite_label')}</Label>
-              <Input id="suite" list="suites" required={suiteMode === 'file'} value={suite} onChange={(e) => setSuite(e.target.value)} className="font-mono text-xs" />
+              <Input id="suite" list="suites" required={suiteMode === SuiteMode.File} value={suite} onChange={(e) => setSuite(e.target.value)} className="font-mono text-xs" />
               <datalist id="suites">{cat?.suites.map((s) => <option key={s.path} value={s.path}>{`${s.name} · ${s.cases}`}</option>)}</datalist>
             </TabsContent>
-            <TabsContent value="json" className="mt-3 space-y-2">
+            <TabsContent value={SuiteMode.Json} className="mt-3 space-y-2">
               <Label htmlFor="suite-json">{t('json_label')}</Label>
-              <Textarea id="suite-json" rows={10} required={suiteMode === 'json'} value={suiteJson} onChange={(e) => setSuiteJson(e.target.value)} className="font-mono text-xs"
+              <Textarea id="suite-json" rows={10} required={suiteMode === SuiteMode.Json} value={suiteJson} onChange={(e) => setSuiteJson(e.target.value)} className="font-mono text-xs"
                 placeholder={'[\n  { "id": "case-1", "prompt": "…", "assert": [{ "type": "contains", "value": "…" }], "rubric": "…" }\n]'} />
               {parsed?.error && <p className="text-xs text-bad">{t('json_invalid', { e: parsed.error })}</p>}
             </TabsContent>
@@ -111,7 +112,7 @@ export function NewRun() {
               <Checkbox id={`agent-${a.id}`} checked={picked[a.id] != null} disabled={!a.available} onCheckedChange={(on) => toggle(a.id, on)} />
               <Label htmlFor={`agent-${a.id}`} className="flex flex-wrap items-center gap-2">
                 {a.label}
-                <span className="font-mono text-xs text-muted-foreground">{a.bin}</span>
+                {a.bin && <span className="font-mono text-xs text-muted-foreground">{a.bin}</span>}
                 {!a.available && <Badge variant="outline">{t('not_installed')}</Badge>}
                 {!a.nativeSkills && <Badge variant="outline">{t('via_agents_md')}</Badge>}
               </Label>
@@ -132,21 +133,21 @@ export function NewRun() {
       <Card>
         <CardHeader><CardTitle>{t('sec_config')}</CardTitle></CardHeader>
         <CardContent className="grid gap-5 sm:grid-cols-3">
-          <Field id="trials" label={t('trials_label')} value={trials} min={1} max={10} step={1} set={setTrials} />
-          <Field id="budget" label={t('budget_label')} value={budgetUsd} min={0.1} max={50} step={0.1} set={setBudgetUsd} />
-          <Field id="parallel" label={t('parallel_label')} value={parallel} min={1} max={8} step={1} set={setParallel} />
+          <Field id="trials" label={t('trials_label')} value={trials} {...RUN_LIMITS.trials} step={1} set={setTrials} />
+          <Field id="budget" label={t('budget_label')} value={budgetUsd} {...RUN_LIMITS.budgetUsd} step={BUDGET_STEP} set={setBudgetUsd} />
+          <Field id="parallel" label={t('parallel_label')} value={parallel} {...RUN_LIMITS.parallel} step={1} set={setParallel} />
           <div className="space-y-2 sm:col-span-3">
             <Label id="report-lang">{t('report_lang')}</Label>
             <div role="group" aria-labelledby="report-lang" className="flex w-fit rounded-lg border p-0.5">
-              {(Object.keys(LANGS) as Lang[]).map((l) => (
+              {(Object.keys(LANG_NAMES) as Lang[]).map((l) => (
                 <button key={l} type="button" aria-pressed={reportLang === l} onClick={() => setReportLang(l)}
-                  className={cn('rounded-md px-3 py-1 text-sm', reportLang === l ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')}>{LANGS[l]}</button>
+                  className={cn('rounded-md px-3 py-1 text-sm', reportLang === l ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')}>{LANG_NAMES[l]}</button>
               ))}
             </div>
           </div>
           <div className="flex items-center gap-3 sm:col-span-3">
             <Switch id="judge" checked={judge} onCheckedChange={setJudge} />
-            <Label htmlFor="judge">{t('judge_label', { n: JUDGE_BUDGET })}</Label>
+            <Label htmlFor="judge">{t('judge_label', { cost: fmt.usd(RUN_DEFAULTS.judgeBudgetUsd, ESTIMATE_DIGITS) })}</Label>
           </div>
         </CardContent>
       </Card>
@@ -154,7 +155,7 @@ export function NewRun() {
       <div className="flex flex-wrap items-center gap-4">
         <Button type="submit" disabled={busy || !targets.length}>{busy ? t('starting') : t('nav_new')}</Button>
         <span className="text-sm text-muted-foreground">
-          {sessions == null ? t('estimate_none') : t('estimate', { n: sessions, cost: maxCost!.toFixed(2) })}
+          {sessions == null ? t('estimate_none') : t('estimate', { n: sessions, cost: fmt.usd(maxCost, ESTIMATE_DIGITS) })}
         </span>
       </div>
       {error && <p className="rounded-md border border-bad/40 p-3 text-sm text-bad">{error}</p>}

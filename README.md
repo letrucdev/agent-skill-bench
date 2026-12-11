@@ -8,17 +8,20 @@ dashboard (React + shadcn/ui), and can be operated by an AI agent over MCP.
 ```
 bench/engine.mjs        runs the A/B, scores, summarises → runs/<id>/{run,status,results}.json; opens the dashboard when done
 bench/agents.mjs        one adapter per agent CLI (+ agents.test.mjs)
+bench/shared.mjs        enums, defaults, limits and number formatters shared by the engine, MCP and the dashboard
+bench/platform.mjs      process handling that differs between Windows and macOS/Linux
 bench/mcp.mjs           MCP server: skill_bench_catalog/start/status/list/cancel/delete/cleanup + prompt "skill-bench-assistant"
 bench/agent-prompt.mjs  ready-made prompt for AI agents (en, vi), shared by the dashboard and MCP
 bench/api.mjs           Vite plugin: API for runs/catalog/storage, cancel, delete, clean up, stop the server
 bench/stats.mjs         pass@k, pass^k, bootstrap CI (+ stats.test.mjs)
-src/                    dashboard (Vite, React 19, Tailwind v4, shadcn/ui, Geist); UI strings in src/i18n.tsx
+src/                    dashboard (Vite, React 19, Tailwind v4, shadcn/ui, Geist); UI strings in src/i18n/strings.ts
 examples/               sample changelog-entry skill and its suite
+docs/decisions.md       decisions, recorded deviations and the sources they rest on
 ```
 
 ## Getting started
 
-Requires Node 22+, the Claude Code CLI (`claude`, used as the judge) and the CLIs of the agents you want to compare,
+Runs on macOS, Linux and Windows. Requires Node 22.13+, the Claude Code CLI (`claude`, used as the judge) and the CLIs of the agents you want to compare,
 logged in.
 
 ```bash
@@ -41,12 +44,14 @@ Three ways to run a benchmark:
      --suite examples/suites/changelog-entry/suite.json --trials 3 \
      --target claude:claude-sonnet-5-5 --target codex --lang en
    ```
-   Options: `--target agent[:model]` (repeat to compare), `--command` (for the `custom` agent), `--trials`,
-   `--budget-usd` (cap per session), `--parallel`, `--lang en|vi`, `--no-judge`, `--no-open`.
+   Options: `--target agent[:model]` (repeat to compare), `--command` (for the `custom` agent), `--trials` (1-10,
+   default 3), `--budget-usd` (cap per session, default 2), `--parallel` (1-8, default 4), `--lang en|vi`,
+   `--no-judge`, `--no-open`.
 
 When a run finishes (started from an agent or the terminal), the engine opens the dashboard on its results page, in
-the run's language; if the dashboard is not running, the engine starts it (`SKILL_BENCH_PORT`, default 5173). Runs
-started from the form do not open a new tab, since that page already updates itself.
+the run's language; if the dashboard is not running, the engine starts it. Both `npm run dev` and the engine use
+`SKILL_BENCH_PORT` (default 5173) and fail rather than move to another port, so the engine always finds the dashboard.
+Runs started from the form do not open a new tab, since that page already updates itself.
 
 ## Managing runs
 
@@ -57,6 +62,8 @@ started from the form do not open a new tab, since that page already updates its
   finished trials are kept.
 - **Delete a run:** the trash button on each row or on the run's page (a running run is cancelled first).
 - **Delete history:** deletes every finished run; running runs are kept.
+- **A run whose worker stopped** (crash, reboot) is marked failed once its heartbeat in `status.json` is 90 seconds
+  old; its finished trials stay, and its recorded process id is never signalled again.
 - **Clean temp files:** removes the agents' workspaces in `$TMPDIR/skill-bench` for runs that are no longer running;
   results, transcripts and scores in `runs/` stay. The "History and storage" bar shows the disk space in use.
 
@@ -82,9 +89,9 @@ server command is `node <folder>/bench/mcp.mjs`.
 ## Languages
 
 The dashboard comes in English and Vietnamese (EN/VI switch, remembered; `?lang=vi` in the URL). A run's language
-sets the language of the judge's rationales and of the dashboard it opens. To add a language, add its code to `LANGS`
-in `src/i18n.tsx` (translate one dictionary), `bench/engine.mjs` (language name for the judge) and
-`bench/agent-prompt.mjs` (translated prompt).
+sets the language of the judge's rationales and of the dashboard it opens. Validation errors from the API are shown in
+the dashboard's language. To add a language, add its code to `LANGS` in `bench/shared.mjs`, a dictionary to
+`src/i18n/strings.ts` and a translated prompt to `bench/agent-prompt.mjs`.
 
 ## Agents
 
@@ -101,14 +108,14 @@ always Claude Code, so every agent is scored with the same yardstick.
 | `cursor` | `cursor-agent -p --force --trust --output-format stream-json` | `.agents/skills` + `AGENTS.md` | reply, tool calls |
 | `copilot` | `copilot -p --allow-all --no-ask-user -s` | `.agents/skills` | reply |
 | `qwen` | `qwen -p --yolo -o stream-json` | `.agents/skills` | same as Claude Code |
-| `custom` | any command; prompt in `$BENCH_PROMPT`, model in `$BENCH_MODEL`, stdout is the reply | `.agents/skills` + `AGENTS.md` | reply |
+| `custom` | any command line, run by the system shell; prompt in `$BENCH_PROMPT`, model in `$BENCH_MODEL` (`%BENCH_PROMPT%` in `cmd.exe` on Windows), stdout is the reply | `.agents/skills` + `AGENTS.md` | reply |
 
 Flags follow each CLI's official docs as of December 2026; only `claude` and `custom` have been run end to end so far.
 Unconfirmed: whether the Cursor CLI loads skills by itself (its docs moved to Grok Build), Copilot's JSON schema,
 Qwen's token field names, and whether Gemini and Copilot load project skills when headless. Run one trial with each
 new agent before trusting its numbers.
 
-To add an agent, add an entry to `AGENTS` in `bench/agents.mjs` (`command`, `skillDir` or `instructionFile`,
+To add an agent, add an entry to `AGENTS` in `bench/agents.mjs` (`bin`, `command`, `skillDir` or `instructionFile`,
 `globalSkillDirs`, `parse`) and a parse test in `agents.test.mjs`.
 
 **Clean baseline:** many agents also load global skills (`~/.agents/skills`, `~/.gemini/skills`…). If the skill under
@@ -137,14 +144,16 @@ for the run.
 }
 ```
 
-- `assert`: `contains` / `regex` on the final reply or on `file`; `command` runs a shell command in the workspace and
-  passes on exit 0. `not` inverts the result. Each case needs at least one assert or a rubric.
+- `assert`: `contains` / `regex` on the final reply or on `file` (a relative path inside the workspace); `command`
+  runs a command line in the system shell (`sh`, or `cmd.exe` on Windows) in the workspace and passes on exit 0.
+  `not` inverts the result. Each case needs at least one assert or a rubric. Invalid regexes and files outside the
+  workspace are refused when the run starts.
 - `files`: fixture folder copied into the workspace (relative to the suite file). Put your own suites in `suites/`.
 - `tools`: Claude Code's `--allowedTools`; other agents use their own auto-approve mode inside the temp workspace.
 - Include control cases where the skill should *not* change the outcome.
 
 A trial **passes** when it has no error, every assert passes and (with a rubric and the judge on) the judge confirms
-the rubric is met.
+the rubric is met. If the judge fails for such a trial, the trial is left ungraded rather than passed.
 
 ## Evaluation standards
 
@@ -172,3 +181,6 @@ Controls: same prompt, agent, model and budget; each trial is a fresh session in
 - Comparing *across* agents is never perfectly fair (their tool permissions differ); with vs without the skill *on
   the same agent* is the main measurement.
 - `POST /api/runs` only accepts same-origin requests; do not expose the dashboard to the network (`--host`).
+- Windows support has not been run on a Windows machine yet. There, prompts travel as command-line arguments, and
+  `cmd.exe` caps a command line at 8191 characters, which a very long case prompt can exceed for agents installed as
+  `.cmd` shims.

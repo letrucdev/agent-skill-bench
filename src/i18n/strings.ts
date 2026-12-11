@@ -1,10 +1,13 @@
-// UI strings. Add a language: add it to LANGS and LOCALES, copy `en` to a new dictionary and translate the values.
-// The engine's report languages (bench/engine.mjs LANGS) and the agent prompt (bench/agent-prompt.mjs) take the same codes.
-import { createContext, useContext, useState } from 'react'
+// UI strings. Add a language: add its code to LANGS in bench/shared.mjs, then LANG_NAMES and LOCALES here, and a
+// dictionary translated from `en`. A text with a count is { one, other } (Intl.PluralRules forms), counted by `n`.
+import type { LANGS } from '../../bench/shared.mjs'
 
-export const LANGS = { en: 'English', vi: 'Tiếng Việt' } as const
 export type Lang = keyof typeof LANGS
-const LOCALES: Record<Lang, string> = { en: 'en-US', vi: 'vi-VN' }
+export const LANG_NAMES: Record<Lang, string> = { en: 'English', vi: 'Tiếng Việt' }
+export const LOCALES: Record<Lang, string> = { en: 'en-US', vi: 'vi-VN' }
+
+type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string }
+export type Text = string | Plural
 
 const en = {
   tagline: 'With skill vs without',
@@ -18,13 +21,14 @@ const en = {
   runs_title: 'Benchmark runs',
   runs_lead: 'Each run executes the same cases with and without the skill, then scores them with assertions, a blind LLM judge and efficiency metrics.',
   col_run: 'Run', col_skill: 'Skill', col_suite: 'Suite', col_status: 'Status', col_delta: 'Δ pass@1', col_win: 'Judge win rate',
-  suite_size: '{cases} cases × {trials}',
+  n_cases: { one: '{n} case', other: '{n} cases' }, n_trials: { one: '{n} trial', other: '{n} trials' }, n_runs: { one: '{n} run', other: '{n} runs' },
+  suite_size: '{cases} × {trials}',
   phase_done: 'done', phase_failed: 'failed', phase_queued: 'queued', phase_running: 'running agents', phase_judging: 'judging',
   empty_title: 'No runs yet',
   empty_desc: 'Start one from the form, from an AI agent over MCP, or from a terminal.',
   empty_agent: 'Easiest: copy the ready-made prompt into your AI agent and it does the rest.',
 
-  run_meta: '{cases} cases × {trials} trials · {targets} · cap ${budget}/session',
+  run_meta: '{cases} × {trials} · {targets} · cap {budget}/session',
   no_judge: ' · no judge',
   no_trials: 'No trial has finished yet.',
   warning: 'Warning',
@@ -35,7 +39,8 @@ const en = {
   kpi_win_sub: '{win} wins · {tie} ties · {loss} losses',
   kpi_trigger: 'Skill triggered',
   kpi_trigger_hint: 'Share of with-skill trials in which the agent actually invoked the skill or read its files.',
-  kpi_trigger_sub: '{n} trials with the skill',
+  kpi_trigger_sub: { one: '{n} trial with the skill', other: '{n} trials with the skill' },
+  kpi_delta_sub: '{with} vs {without}', ci95: '95% CI [{lo}, {hi}]',
   kpi_trigger_none: 'this agent does not report tool calls',
   unknown: 'unknown',
   kpi_cost: 'Cost / trial',
@@ -55,7 +60,7 @@ const en = {
   prompt: 'Prompt', rubric: 'Rubric',
   pass_none: 'not graded', pass_yes: '✓ passed', pass_no: '✕ failed',
   outcome: 'judge: {o}', o_win: 'win', o_tie: 'tie', o_loss: 'loss',
-  skill_used: 'skill used', skill_unused: 'skill not used', turns_n: '{n} turns', judge_error: 'judge error: {e}', final_reply: 'Final reply', empty_reply: '(empty)',
+  skill_used: 'skill used', skill_unused: 'skill not used', turns_n: { one: '{n} turn', other: '{n} turns' }, judge_error: 'judge error: {e}', final_reply: 'Final reply', empty_reply: '(empty)',
 
   method_title: 'Method',
   m1_t: 'Controlled A/B', m1_d: 'Same prompt, agent, model and budget; the only difference is the skill installed where that agent discovers skills. Each trial is a fresh headless session in its own temp folder.',
@@ -71,37 +76,53 @@ const en = {
   sec_agents: 'Agents', sec_agents_desc: 'Pick one or more agents to compare; leave the model empty for the agent’s default.',
   not_installed: 'not installed', via_agents_md: 'skill via AGENTS.md', model_default: 'default model', model_for: 'Model for {agent}',
   custom_label: 'Command of the custom agent',
-  custom_help: 'The prompt is in $BENCH_PROMPT and the model in $BENCH_MODEL; stdout is the final reply. Runs inside the trial’s workspace.',
+  custom_help: 'Runs in the system shell (sh, or cmd.exe on Windows) inside the trial’s workspace. The prompt is in the BENCH_PROMPT environment variable ($BENCH_PROMPT, or %BENCH_PROMPT% on Windows) and the model in BENCH_MODEL; stdout is the final reply.',
   sec_config: 'Settings', trials_label: 'Trials per case', budget_label: 'Cap $ per session', parallel_label: 'Parallel sessions',
-  judge_label: 'Blind LLM judge (Claude Code, up to ${n} per pair)', report_lang: 'Report language (judge rationales)',
+  judge_label: 'Blind LLM judge (Claude Code, up to {cost} per pair)', report_lang: 'Report language (judge rationales)',
   starting: 'Starting…', estimate_none: 'Pick a suite to estimate the cost.',
-  estimate: '{n} agent sessions · at most ~${cost} (usually far less)',
+  estimate: { one: '{n} agent session · at most ~{cost} (usually far less)', other: '{n} agent sessions · at most ~{cost} (usually far less)' },
 
   agent_title: 'Use with an AI agent',
   agent_lead: 'Paste this prompt into Claude Code, Codex, Gemini CLI, Cursor or any agent that can run commands. It asks which skill, agents and language you want, writes the test cases, runs the benchmark after you confirm the cost, and this dashboard opens with the results when it finishes.',
   prompt_title: 'Prompt for the agent', prompt_lang: 'Prompt language', copy: 'Copy', copied: 'Copied ✓',
+  setup_other: 'Other', setup_other_file: 'mcpServers JSON',
   mcp_title: 'Connect the MCP server', mcp_desc: 'Optional: the prompt also tells the agent how to connect by itself. Pick your agent:',
   cancel: 'Cancel', working: 'Working…', phase_cancelled: 'cancelled',
   shutdown: 'Stop dashboard', shutdown_title: 'Stop the dashboard?',
   shutdown_desc: 'The dashboard server stops and this page goes offline. Running benchmarks keep going and open the dashboard again when they finish.',
   shutdown_confirm: 'Stop', stopped_title: 'Dashboard stopped',
   stopped_desc: 'Running benchmarks keep going. To open the dashboard again, run this in the template folder:',
-  storage_title: 'History and storage', storage_desc: '{runs} runs · results {runsBytes} · temp workspaces {tempBytes}',
+  storage_title: 'History and storage', storage_desc: '{runs} · results {runsBytes} · temp workspaces {tempBytes}',
   cleanup: 'Clean temp files', cleanup_title: 'Delete temp workspaces?',
   cleanup_desc: 'Removes the agents’ working folders in {dir} for every run that is not running. Results, transcripts and scores stay.',
-  cleanup_confirm: 'Clean up', cleanup_done: 'Freed {bytes} ({n} folders).',
+  cleanup_confirm: 'Clean up', cleanup_done: { one: 'Freed {bytes} ({n} folder).', other: 'Freed {bytes} ({n} folders).' },
   delete_all: 'Delete history', delete_all_title: 'Delete every finished run?',
-  delete_all_desc: 'Deletes the results, transcripts and temp files of {n} finished runs. Running runs are kept. This cannot be undone.',
-  delete_all_confirm: 'Delete all', delete_all_done: 'Deleted {n} runs.',
+  delete_all_desc: {
+    one: 'Deletes the results, transcripts and temp files of {n} finished run. Running runs are kept. This cannot be undone.',
+    other: 'Deletes the results, transcripts and temp files of {n} finished runs. Running runs are kept. This cannot be undone.',
+  },
+  delete_all_confirm: 'Delete all', delete_all_done: { one: 'Deleted {n} run.', other: 'Deleted {n} runs.' },
   delete_run: 'Delete', delete_run_title: 'Delete this run?',
   delete_run_desc: 'Deletes {id}: results, transcripts and temp files. A running run is cancelled first. This cannot be undone.',
   delete_run_confirm: 'Delete run',
   cancel_run: 'Cancel run', cancel_run_title: 'Cancel this run?',
   cancel_run_desc: 'Stops every agent session of this run now. Trials that already finished stay in the results.',
   cancel_run_confirm: 'Cancel run',
-}
-type Dict = typeof en
-export type Key = keyof Dict
+
+  err_invalid_input: 'Invalid input: {details}',
+  err_no_skill_md: '{dir} has no SKILL.md.',
+  err_invalid_skill_md: 'The frontmatter of SKILL.md in {dir} is not valid YAML: {error}',
+  err_suite_or_cases: 'Give a suite file or paste the cases.',
+  err_fixture_missing: 'Case {case}: the fixture folder {dir} does not exist.',
+  err_unknown_agent: 'Unknown agent "{agent}"; known: {known}.',
+  err_custom_command_required: 'The custom agent needs a command.',
+  err_unknown_run: 'Run {id} does not exist.',
+  err_case_needs_check: 'a case needs at least one assert or a rubric',
+  err_invalid_regex: 'not a valid regular expression (with its flags)',
+  err_file_outside_workspace: 'must be a relative path inside the workspace',
+} satisfies Record<string, Text>
+export type Key = keyof typeof en
+type Dict = Record<Key, Text>
 
 const vi: Dict = {
   tagline: 'Có skill vs không skill',
@@ -115,13 +136,14 @@ const vi: Dict = {
   runs_title: 'Các lần benchmark',
   runs_lead: 'Mỗi run chạy cùng một bộ case với và không có skill, rồi chấm bằng assertion, LLM judge mù và chỉ số hiệu năng.',
   col_run: 'Run', col_skill: 'Skill', col_suite: 'Suite', col_status: 'Trạng thái', col_delta: 'Δ pass@1', col_win: 'Judge win rate',
-  suite_size: '{cases} case × {trials}',
+  n_cases: '{n} case', n_trials: '{n} trial', n_runs: '{n} run',
+  suite_size: '{cases} × {trials}',
   phase_done: 'xong', phase_failed: 'lỗi', phase_queued: 'đang chờ', phase_running: 'đang chạy agent', phase_judging: 'đang chấm',
   empty_title: 'Chưa có run nào',
   empty_desc: 'Bắt đầu từ form, từ một AI agent qua MCP, hoặc từ terminal.',
   empty_agent: 'Dễ nhất: copy prompt mẫu đưa cho AI agent, nó sẽ làm phần còn lại.',
 
-  run_meta: '{cases} case × {trials} trial · {targets} · trần ${budget}/phiên',
+  run_meta: '{cases} × {trials} · {targets} · trần {budget}/phiên',
   no_judge: ' · không judge',
   no_trials: 'Chưa có trial nào hoàn tất.',
   warning: 'Cảnh báo',
@@ -133,6 +155,7 @@ const vi: Dict = {
   kpi_trigger: 'Skill được kích hoạt',
   kpi_trigger_hint: 'Tỉ lệ trial có skill mà agent thật sự gọi skill hoặc đọc file của skill.',
   kpi_trigger_sub: '{n} trial có skill',
+  kpi_delta_sub: '{with} so với {without}', ci95: 'KTC 95% [{lo}, {hi}]',
   kpi_trigger_none: 'agent này không báo tool call',
   unknown: 'không rõ',
   kpi_cost: 'Chi phí / trial',
@@ -168,22 +191,23 @@ const vi: Dict = {
   sec_agents: 'Agent', sec_agents_desc: 'Chọn một hoặc nhiều agent để so; để trống model thì dùng model mặc định của agent.',
   not_installed: 'chưa cài', via_agents_md: 'skill qua AGENTS.md', model_default: 'model mặc định', model_for: 'Model cho {agent}',
   custom_label: 'Lệnh của agent tùy chỉnh',
-  custom_help: 'Prompt nằm trong $BENCH_PROMPT, model trong $BENCH_MODEL; stdout là câu trả lời cuối. Chạy trong workspace của trial.',
+  custom_help: 'Chạy trong shell của hệ thống (sh, hoặc cmd.exe trên Windows) tại workspace của trial. Prompt nằm trong biến môi trường BENCH_PROMPT ($BENCH_PROMPT, hoặc %BENCH_PROMPT% trên Windows), model trong BENCH_MODEL; stdout là câu trả lời cuối.',
   sec_config: 'Cấu hình', trials_label: 'Trial mỗi case', budget_label: 'Trần $ mỗi phiên', parallel_label: 'Chạy song song',
-  judge_label: 'LLM judge mù (Claude Code chấm, tối đa ${n} mỗi cặp)', report_lang: 'Ngôn ngữ báo cáo (nhận xét của judge)',
+  judge_label: 'LLM judge mù (Claude Code chấm, tối đa {cost} mỗi cặp)', report_lang: 'Ngôn ngữ báo cáo (nhận xét của judge)',
   starting: 'Đang khởi chạy…', estimate_none: 'Chọn suite để ước tính chi phí.',
-  estimate: '{n} phiên agent · chi phí tối đa ~${cost} (thường thấp hơn nhiều)',
+  estimate: '{n} phiên agent · chi phí tối đa ~{cost} (thường thấp hơn nhiều)',
 
   agent_title: 'Dùng với AI agent',
   agent_lead: 'Dán prompt này vào Claude Code, Codex, Gemini CLI, Cursor hoặc bất kỳ agent nào chạy được lệnh. Agent sẽ hỏi bạn muốn benchmark skill nào, so agent nào, ngôn ngữ gì, tự viết bộ case, chạy sau khi bạn đồng ý chi phí, và dashboard này tự mở kết quả khi xong.',
   prompt_title: 'Prompt cho agent', prompt_lang: 'Ngôn ngữ của prompt', copy: 'Copy', copied: 'Đã copy ✓',
+  setup_other: 'Khác', setup_other_file: 'JSON mcpServers',
   mcp_title: 'Kết nối MCP server', mcp_desc: 'Không bắt buộc: prompt cũng hướng dẫn agent tự kết nối. Chọn agent của bạn:',
   cancel: 'Thôi', working: 'Đang xử lý…', phase_cancelled: 'đã hủy',
   shutdown: 'Tắt dashboard', shutdown_title: 'Tắt dashboard?',
   shutdown_desc: 'Server dashboard sẽ dừng và trang này mất kết nối. Các benchmark đang chạy vẫn tiếp tục và tự mở lại dashboard khi xong.',
   shutdown_confirm: 'Tắt', stopped_title: 'Dashboard đã tắt',
   stopped_desc: 'Các benchmark đang chạy vẫn tiếp tục. Để mở lại dashboard, chạy lệnh này trong thư mục template:',
-  storage_title: 'Lịch sử và dung lượng', storage_desc: '{runs} run · kết quả {runsBytes} · workspace tạm {tempBytes}',
+  storage_title: 'Lịch sử và dung lượng', storage_desc: '{runs} · kết quả {runsBytes} · workspace tạm {tempBytes}',
   cleanup: 'Dọn file tạm', cleanup_title: 'Xóa các workspace tạm?',
   cleanup_desc: 'Xóa thư mục làm việc của agent trong {dir} cho mọi run không còn chạy. Kết quả, transcript và điểm số vẫn giữ nguyên.',
   cleanup_confirm: 'Dọn dẹp', cleanup_done: 'Đã giải phóng {bytes} ({n} thư mục).',
@@ -196,32 +220,20 @@ const vi: Dict = {
   cancel_run: 'Hủy run', cancel_run_title: 'Hủy run này?',
   cancel_run_desc: 'Dừng ngay mọi phiên agent của run này. Các trial đã xong vẫn được giữ trong kết quả.',
   cancel_run_confirm: 'Hủy run',
+
+  err_invalid_input: 'Dữ liệu không hợp lệ: {details}',
+  err_no_skill_md: '{dir} không có SKILL.md.',
+  err_invalid_skill_md: 'Frontmatter của SKILL.md trong {dir} không phải YAML hợp lệ: {error}',
+  err_suite_or_cases: 'Hãy chọn file suite hoặc dán bộ case.',
+  err_fixture_missing: 'Case {case}: thư mục fixture {dir} không tồn tại.',
+  err_unknown_agent: 'Không có agent "{agent}"; các agent có: {known}.',
+  err_custom_command_required: 'Agent tùy chỉnh cần có lệnh.',
+  err_unknown_run: 'Không có run {id}.',
+  err_case_needs_check: 'mỗi case cần ít nhất một assert hoặc một rubric',
+  err_invalid_regex: 'không phải biểu thức chính quy hợp lệ (cùng các flag của nó)',
+  err_file_outside_workspace: 'phải là đường dẫn tương đối nằm trong workspace',
 }
 
-const DICTS: Record<Lang, Dict> = { en, vi }
-let locale = 'en-US'
-/** Locale of the current UI language, for number formatting. */
-export const currentLocale = () => locale
+export const DICTS: Record<Lang, Dict> = { en, vi }
 
-function initialLang(): Lang {
-  const candidates = [new URLSearchParams(location.search).get('lang'), localStorage.getItem('lang'), navigator.language.slice(0, 2)]
-  return (candidates.find((c) => c && c in LANGS) as Lang | undefined) ?? 'en'
-}
-
-type Ctx = { lang: Lang; setLang: (l: Lang) => void; t: (k: Key, vars?: Record<string, string | number>) => string }
-const I18n = createContext<Ctx | null>(null)
-
-export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState(initialLang)
-  locale = LOCALES[lang]
-  document.documentElement.lang = lang
-  const setLang = (l: Lang) => { localStorage.setItem('lang', l); setLangState(l) }
-  const t: Ctx['t'] = (k, vars) => DICTS[lang][k].replace(/\{(\w+)\}/g, (_, v: string) => String(vars?.[v] ?? ''))
-  return <I18n.Provider value={{ lang, setLang, t }}>{children}</I18n.Provider>
-}
-
-export function useI18n() {
-  const ctx = useContext(I18n)
-  if (!ctx) throw new Error('useI18n outside I18nProvider')
-  return ctx
-}
+export const isKey = (k: string): k is Key => k in en
