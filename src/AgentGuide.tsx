@@ -21,7 +21,7 @@ function CopyBlock({ text, className }: { text: string; className?: string }) {
 
 export function AgentGuide() {
   const { t, lang } = useI18n()
-  const [root, setRoot] = useState('<path-to>/skill-bench-template')
+  const [root, setRoot] = useState('<path-to>/agent-skill-bench')
   const [promptLang, setPromptLang] = useState<Lang>(lang)
   useEffect(() => { fetch('/api/catalog').then((r) => r.json()).then((c: Catalog & { root: string }) => setRoot(c.root), () => {}) }, [])
   useEffect(() => setPromptLang(lang), [lang])
