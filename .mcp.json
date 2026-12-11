@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "skill-bench": { "command": "node", "args": ["bench/mcp.mjs"] }
+  }
+}

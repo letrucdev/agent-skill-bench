@@ -1,0 +1,6 @@
+4f3e2d1 feat(api)!: orders endpoint returns amounts as decimal strings
+
+BREAKING CHANGE: clients must parse `total` and `vat` as strings.
+8a7b6c5 feat(orders): export orders as CSV
+2b1a0f9 test: cover the CSV export
+6e5d4c3 refactor(orders): load order lines in one query (pages load 3x faster)

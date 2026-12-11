@@ -1,0 +1,7 @@
+interface:
+  display_name: "Research-first review"
+  short_description: "Review changes or code against research-first-workflow, project conventions and business documents"
+  default_prompt: "Use $research-first-review on the current branch."
+
+policy:
+  allow_implicit_invocation: false

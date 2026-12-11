@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "research-first-review": {
+      "commit": "b3a6415bcf5b3ce038ec812b48ca61b41c12b551",
+      "computedHash": "a4044fe3286de58d0a96457f732e3c8e216b02cffe18ce7c72f5a58d7b91dbe4",
+      "skillPath": "skills/research-first-review/SKILL.md",
+      "source": "letrucdev/agent-skills",
+      "sourceType": "github"
+    },
+    "research-first-workflow": {
+      "commit": "b3a6415bcf5b3ce038ec812b48ca61b41c12b551",
+      "computedHash": "ecbac8bbea70d575e481be59a3dbdf8a6b7543fa9247857ab0f66ba9d996428d",
+      "skillPath": "skills/research-first-workflow/SKILL.md",
+      "source": "letrucdev/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

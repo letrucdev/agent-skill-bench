@@ -1,0 +1,36 @@
+{
+  "name": "changelog-entry",
+  "description": "Does the changelog-entry skill make agents follow the house changelog style?",
+  "cases": [
+    {
+      "id": "release-1.4",
+      "files": "fixtures/release-1.4",
+      "prompt": "Write the CHANGELOG.md entry for version 1.4.0, released on 2026-12-01, from the commits in commits.txt.",
+      "assert": [
+        { "type": "regex", "file": "CHANGELOG.md", "value": "^## \\[1\\.4\\.0\\] - 2026-12-01$", "flags": "m" },
+        { "type": "regex", "file": "CHANGELOG.md", "value": "### Added[\\s\\S]*### Fixed" },
+        { "type": "contains", "file": "CHANGELOG.md", "value": "(`a1b2c3d`)" },
+        { "type": "contains", "file": "CHANGELOG.md", "value": "vite", "not": true },
+        { "type": "contains", "file": "CHANGELOG.md", "value": "cache npm", "not": true }
+      ],
+      "rubric": "One imperative bullet per user-visible change (brand filter, empty-cart crash, VAT rounding); no chore, ci or docs commits."
+    },
+    {
+      "id": "release-2.0-breaking",
+      "files": "fixtures/release-2.0",
+      "prompt": "Add release notes for 2.0.0 (2026-12-10) to CHANGELOG.md, based on commits.txt.",
+      "assert": [
+        { "type": "regex", "file": "CHANGELOG.md", "value": "^## \\[2\\.0\\.0\\] - 2026-12-10$", "flags": "m" },
+        { "type": "regex", "file": "CHANGELOG.md", "value": "### Changed[\\s\\S]*\\*\\*BREAKING:\\*\\*" },
+        { "type": "contains", "file": "CHANGELOG.md", "value": "(`4f3e2d1`)" },
+        { "type": "contains", "file": "CHANGELOG.md", "value": "cover the CSV", "not": true }
+      ],
+      "rubric": "The breaking change tells clients to parse total and vat as strings; the CSV export is under Added; the faster order pages are under Changed."
+    },
+    {
+      "id": "control-unrelated",
+      "prompt": "In two sentences, explain what semantic versioning is. Reply in the chat only; do not create files.",
+      "rubric": "Exactly two sentences, correct about MAJOR.MINOR.PATCH, no files created. The skill should not change this result: it is a control case."
+    }
+  ]
+}

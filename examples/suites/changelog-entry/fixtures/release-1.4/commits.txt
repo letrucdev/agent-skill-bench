@@ -1,0 +1,6 @@
+a1b2c3d fix(cart): crash when the cart is empty
+9f8e7d6 feat(search): filter products by brand
+5c4b3a2 chore(deps): bump vite to 8.4.0
+7d6e5f4 docs: explain the search syntax
+3e2d1c0 fix(checkout): VAT rounded twice on discounted items
+b7a6c5d ci: cache npm in the build job
